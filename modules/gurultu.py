@@ -206,7 +206,6 @@ def parse_csv_file(uploaded_file):
         "L10": num("L 10 t"),  # N Sütunu
         "L95": num("L 95 t"),  # O Sütunu
     }
-    debug_hucreler = []
     # Excel "sep=;" satırını göstermez: Excel'deki satır numaraları dosyadaki
     # satırlardan 1 eksiktir.
     excel_lines = (
@@ -216,7 +215,6 @@ def parse_csv_file(uploaded_file):
     for anahtar, (sutun, satir, duzeltme) in FREKANS_HUCRELERI.items():
       hz = anahtar.replace("freq_", "")
       # 1) Önce başlığa göre oku: "L TO_63 t" (Z ağırlıklı 1/3 oktav bandı)
-      kaynak = f"başlık 'L TO_{hz} t'"
       z_degeri = None
       ham = data_map.get(f"L TO_{hz} t")
       if ham:
@@ -226,29 +224,11 @@ def parse_csv_file(uploaded_file):
           z_degeri = None
       # 2) Bulunamazsa sabit hücreden oku (Excel'deki konum)
       if z_degeri is None:
-        kaynak = f"hücre {sutun}{satir}"
         ham = hucre_ham(excel_lines, sutun, satir, ayrac)
         z_degeri = hucre_oku(excel_lines, sutun, satir, ayrac)
       parsed_data[anahtar] = (
           None if z_degeri is None else round(z_degeri - duzeltme, 1)
       )
-      debug_hucreler.append(
-          f"{hz} Hz: {kaynak} = {ham!r} -> A değeri {parsed_data[anahtar]}"
-      )
-    alan_sayilari = [len(l.split(ayrac)) for l in lines]
-    en_cok = max(alan_sayilari) if alan_sayilari else 0
-    parsed_data["debug"] = {
-        "dosya": getattr(uploaded_file, "name", "?"),
-        "ayrac": repr(ayrac),
-        "satir_sayisi": len(lines),
-        "satir14_alan_sayisi": (
-            alan_sayilari[13] if len(alan_sayilari) > 13 else None
-        ),
-        "en_cok_alanli_satir": (
-            f"{alan_sayilari.index(en_cok) + 1}. satır ({en_cok} alan)"
-        ),
-        "hucreler": debug_hucreler,
-    }
     return parsed_data
   except Exception as e:
     st.error(f"CSV okuma hatası: {e}")
@@ -712,19 +692,6 @@ def render_gurultu_module():
       output.seek(0)
 
       st.success("🎉 Excel raporu şablon formatında başarıyla üretildi!")
-      with st.expander("🔍 CSV okuma kontrolü (frekans hücreleri)"):
-        for z in secilen_zamanlar:
-          for nokta in tum_olcumpet_tanimlari[z]:
-            for etiket, anahtar in (("", "parsed"), (" [ARKA PLAN]", "bg_parsed")):
-              d = (nokta.get(anahtar) or {}).get("debug")
-              if d:
-                st.markdown(f"**{z} - {nokta['ad']}{etiket}** ({d['dosya']})")
-                st.text(
-                    f"ayraç={d['ayrac']} | satır sayısı={d['satir_sayisi']} | "
-                    f"14. satırdaki alan sayısı={d['satir14_alan_sayisi']} | "
-                    f"en çok alanlı satır: {d['en_cok_alanli_satir']}\n"
-                    + "\n".join(d["hucreler"])
-                )
       for z in ZAMANLAR:
         if z in pts_by_z:
           pts = pts_by_z[z]

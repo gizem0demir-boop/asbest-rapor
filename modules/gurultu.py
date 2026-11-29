@@ -4,26 +4,106 @@ from copy import copy
 
 import openpyxl
 import streamlit as st
-from openpyxl.formula.translate import Translator
+from openpyxl.styles.cell_style import StyleArray
 
 TEMPLATE_PATH = "Hesaplama Verisi.xlsx"
 
-# Şablondaki HESAPLAMA sayfaları:
-#   "sayfa adı": (örnek satır no, kopyalanacak sütun sayısı)
-# Sayfa adı zaman diliminin adıyla başlamalıdır (Gündüz / Akşam / Gece).
-# Kendi şablonunuzdaki gerçek sayfa adlarına göre düzenleyin.
-# Örnek:
-#   "Gündüz Hesap": (2, 25),
-#   "Akşam Hesap": (2, 25),
-#   "Gece Hesap": (2, 25),
-HESAPLAMA_SAYFALARI = {}
+ZAMANLAR = ["Gündüz", "Akşam", "Gece"]
+
+# ----------------------------------------------------------------------------
+# ŞABLON YAPISI
+# ----------------------------------------------------------------------------
+# Her hesaplama sayfası için şablondaki (Gündüz / Akşam / Gece) blokların
+# satır konumları:  (başlık satırları, veri satırları, alt satırlar | None)
+#   kind : bloğa hangi noktaların yazılacağı
+#          "all" -> tüm noktalar (iç + dış)
+#          "dis" -> sadece işletme dışı / çevre noktaları
+#          "bg"  -> sadece arka planı olan noktalar
+#   gap  : bloklar arasındaki boş satır sayısı
+#   head : bloklardan önce gelen sabit başlık satırları
+
+S_IF = "İşletme Faaliyetteyken"
+S_DEG = "İşletme Faaliyette Değilken"
+S_DAR = "Darbesellik"
+S_DF = "Düşük Frekans"
+S_SAF = "Saf Kaynak Gürültüsü"
+S_LR = "Ses Etkilenim Seviyesi (Lr)"
+S_SON = "Sonuç Değerlendirme"
+S_BIT = "Bitişik Nizam"
+S_DFD = "Düşük Frekans Değerlendirmesi"
+S_LC = "LC MAX"
+S_CEV = "Çevre Şartları"
 
 
+def _bloklar_3(g_pre, g_data, a_pre, a_data, e_pre, e_data):
+  return {
+      "Gündüz": (g_pre, g_data, None),
+      "Akşam": (a_pre, a_data, None),
+      "Gece": (e_pre, e_data, None),
+  }
+
+
+SPECS = {
+    S_IF: dict(
+        kind="all", gap=5, head=None,
+        blocks=_bloklar_3((1, 6), (7, 12), (18, 23), (24, 29),
+                          (35, 40), (41, 46)),
+    ),
+    S_DEG: dict(
+        kind="bg", gap=5, head=None,
+        blocks=_bloklar_3((1, 6), (7, 9), (15, 20), (21, 23),
+                          (29, 34), (35, 37)),
+    ),
+    S_DAR: dict(
+        kind="all", gap=0, head=(1, 1),
+        blocks=_bloklar_3((2, 2), (3, 8), (9, 9), (10, 15),
+                          (16, 16), (17, 22)),
+    ),
+    S_DF: dict(
+        kind="all", gap=0, head=(1, 1),
+        blocks=_bloklar_3((2, 2), (3, 8), (9, 9), (10, 15),
+                          (16, 16), (17, 22)),
+    ),
+    S_SAF: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_LR: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_SON: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_BIT: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_CEV: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_LC: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks=_bloklar_3((3, 3), (4, 6), (7, 7), (8, 10), (11, 11), (12, 14)),
+    ),
+    S_DFD: dict(
+        kind="dis", gap=0, head=(1, 2),
+        blocks={
+            "Gündüz": ((3, 3), (4, 6), (7, 7)),
+            "Akşam": ((8, 8), (9, 11), (12, 12)),
+            "Gece": ((13, 13), (14, 16), (17, 17)),
+        },
+    ),
+}
+
+
+# ----------------------------------------------------------------------------
+# CSV OKUMA
+# ----------------------------------------------------------------------------
 def parse_csv_file(uploaded_file):
-  """Cesva SC250 CSV dosyasını okur; başlangıç, bitiş saatleri, tüm metrikler,
-
-  N sütunu için 'L 10 t' ve O sütunu için 'L 95 t' değerlerini çıkartır.
-  """
+  """Cesva SC250 CSV dosyasını okur; başlangıç, bitiş saatleri ve metrikleri çıkarır."""
   try:
     content = uploaded_file.getvalue().decode("latin1")
     lines = content.splitlines()
@@ -83,48 +163,325 @@ def parse_csv_file(uploaded_file):
         "freq_125": num("125 Hz"),
         "freq_160": num("160 Hz"),
         "freq_200": num("200 Hz"),
+        "freq_250": num("250 Hz"),
     }
   except Exception as e:
     st.error(f"CSV okuma hatası: {e}")
     return None
 
 
-def safe_set_cell(ws, row, col, value):
-  """Birleştirilmiş hücreleri koruyarak güvenli hücre yazma fonksiyonu."""
-  cell = ws.cell(row=row, column=col)
-  for rng in ws.merged_cells.ranges:
-    if cell.coordinate in rng:
-      top_left_cell = ws.cell(row=rng.min_row, column=rng.min_col)
-      top_left_cell.value = value
-      return
-  cell.value = value
+# ----------------------------------------------------------------------------
+# EXCEL YARDIMCILARI
+# ----------------------------------------------------------------------------
+def reset_sheet(ws, min_rows=0):
+  """Sayfadaki tüm değer, stil, birleştirme ve satır yüksekliklerini temizler."""
+  for rng in list(ws.merged_cells.ranges):
+    ws.unmerge_cells(str(rng))
+  max_r = max(ws.max_row, min_rows)
+  for r in range(1, max_r + 1):
+    for c in range(1, ws.max_column + 1):
+      cell = ws.cell(row=r, column=c)
+      cell.value = None
+      cell._style = StyleArray()
+    ws.row_dimensions[r].height = None
 
 
-def copy_row(ws, src_row, dst_row, max_col, copy_formulas=True):
-  """src_row'un stilini (ve istenirse formüllerini) dst_row'a kopyalar."""
-  if src_row == dst_row:
-    return
-  for c in range(1, max_col + 1):
-    src = ws.cell(row=src_row, column=c)
-    dst = ws.cell(row=dst_row, column=c)
-    if src.has_style:
-      dst._style = copy(src._style)
-    v = src.value
-    if copy_formulas and isinstance(v, str) and v.startswith("="):
-      # Formüldeki göreli satır referanslarını kaydırır (A2 -> A3 gibi)
-      dst.value = Translator(v, origin=src.coordinate).translate_formula(
-          dst.coordinate
+def proto_index(k, n, length):
+  """n satırlık bloğun k. satırı için şablondaki hangi satırın stili alınır."""
+  if length == 1 or n == 1 or k == 0:
+    return 0
+  if k == n - 1:
+    return length - 1
+  return 1 if length > 2 else 0
+
+
+def copy_cell_style(src, dst):
+  if src.has_style:
+    dst._style = copy(src._style)
+
+
+def paste_rows(ws, tws, src_r1, src_r2, dst_top, ncols):
+  """Şablondaki satırları (değer + stil + yükseklik + birleştirme) kopyalar."""
+  for off in range(src_r2 - src_r1 + 1):
+    sr, dr = src_r1 + off, dst_top + off
+    for c in range(1, ncols + 1):
+      s = tws.cell(row=sr, column=c)
+      d = ws.cell(row=dr, column=c)
+      copy_cell_style(s, d)
+      if s.value is not None and not type(s).__name__ == "MergedCell":
+        d.value = s.value
+    h = tws.row_dimensions[sr].height
+    if h:
+      ws.row_dimensions[dr].height = h
+  for rng in tws.merged_cells.ranges:
+    if rng.min_row >= src_r1 and rng.max_row <= src_r2:
+      ws.merge_cells(
+          start_row=rng.min_row - src_r1 + dst_top,
+          end_row=rng.max_row - src_r1 + dst_top,
+          start_column=rng.min_col,
+          end_column=rng.max_col,
       )
-  if ws.row_dimensions[src_row].height:
-    ws.row_dimensions[dst_row].height = ws.row_dimensions[src_row].height
 
 
-def ensure_rows(ws, template_row, needed, max_col, copy_formulas=True):
-  """template_row'dan başlayarak 'needed' kadar satırı hazırlar."""
-  for i in range(1, needed):
-    copy_row(ws, template_row, template_row + i, max_col, copy_formulas)
+def q(sheet):
+  return "'" + sheet + "'"
 
 
+# ----------------------------------------------------------------------------
+# SATIR FORMÜLLERİ (her sayfa için bir satırın içeriği)
+# ----------------------------------------------------------------------------
+def build_entries(sheet, pt, r, z, rowmap):
+  """Bir noktanın 'sheet' sayfasındaki r. satırına yazılacak {sütun: değer}."""
+  Z = q(z)
+  ZB = q(f"{z} Arka Plan")
+  m = pt["main_row"]
+  b = pt["bg_row"]
+
+  if sheet in (S_IF, S_DEG):
+    src = Z if sheet == S_IF else ZB
+    k = m if sheet == S_IF else b
+    return {
+        2: f"={src}!A{k}", 3: f"={src}!B{k}", 4: f"={src}!D{k}",
+        5: f"={src}!E{k}", 6: f"={src}!K{k}", 7: f"={src}!N{k}",
+        8: f"={src}!O{k}", 9: f"={src}!L{k}", 10: f"={src}!F{k}",
+    }
+  if sheet == S_DAR:
+    return {
+        1: f"={Z}!A{m}", 2: f"={Z}!B{m}", 3: f"={Z}!G{m}",
+        4: f"={Z}!I{m}", 5: f"=D{r}-C{r}", 6: f"=E{r}-2",
+    }
+  if sheet == S_DF:
+    return {
+        1: f"={Z}!A{m}", 2: f"={Z}!B{m}", 3: f"={Z}!K{m}",
+        4: f"={Z}!L{m}", 5: f"=D{r}-C{r}", 6: 0,
+    }
+  if sheet == S_SAF:
+    e = {1: f"={Z}!A{m}", 2: f"={Z}!B{m}", 3: f"={Z}!K{m}"}
+    if b:
+      e[4] = f"={ZB}!K{b}"
+      e[5] = f"=C{r}-D{r}"
+      e[6] = (
+          f"=IF(OR(D{r}+3>=C{r}),C{r},"
+          f"LOG10((10^(C{r}/10))-(10^(D{r}/10)))*10)"
+      )
+    else:  # arka plan yok: saf kaynak = ölçülen değer
+      e[6] = f"=C{r}"
+    return e
+  if sheet == S_LR:
+    return {
+        1: f"={Z}!A{m}", 2: f"={Z}!B{m}", 3: f"={Z}!K{m}",
+        4: f"={ZB}!K{b}" if b else None,
+        5: f"={q(S_SAF)}!F{rowmap(S_SAF, z, pt)}",
+        6: f"=Darbesellik!F{rowmap(S_DAR, z, pt)}",
+        7: 0,
+        8: f"={q(S_DF)}!F{rowmap(S_DF, z, pt)}",
+        9: f"=E{r}+F{r}+G{r}+H{r}",
+    }
+  if sheet == S_SON:
+    lr = rowmap(S_LR, z, pt)
+    return {
+        1: f"={Z}!A{m}", 2: f"={Z}!B{m}",
+        3: f"={q(S_LR)}!C{lr}", 4: f"={q(S_LR)}!D{lr}",
+        5: f"={q(S_LR)}!I{lr}", 6: f"=E{r}-D{r}",
+    }
+  if sheet == S_BIT:
+    return {4: f"={q(S_SON)}!E{rowmap(S_SON, z, pt)}"}
+  if sheet == S_CEV:
+    return {1: f"={Z}!A{m}", 2: f"={Z}!B{m}"}
+  if sheet == S_LC:
+    return {1: f"={Z}!A{m}", 2: f"={Z}!B{m}", 3: f"={Z}!F{m}"}
+  if sheet == S_DFD:
+    e = {1: f"={Z}!A{m}", 2: f"={Z}!B{m}"}
+    for col, letter in zip(range(3, 10), "PQRSTUV"):
+      e[col] = f"={Z}!{letter}{m}"
+    return e
+  return {}
+
+
+# ----------------------------------------------------------------------------
+# ANA MOTOR
+# ----------------------------------------------------------------------------
+def kind_count(kind, pts):
+  if kind == "all":
+    return len(pts)
+  if kind == "dis":
+    return sum(1 for p in pts if p["tip"] == "Dış")
+  return sum(1 for p in pts if p["bg_var"])
+
+
+def kind_points(kind, pts):
+  if kind == "all":
+    return list(pts)
+  if kind == "dis":
+    return [p for p in pts if p["tip"] == "Dış"]
+  return [p for p in pts if p["bg_var"]]
+
+
+def kind_index(kind, pt):
+  return {"all": pt["gi"], "dis": pt["di"], "bg": pt["bi"]}[kind]
+
+
+def prepare_points(tanimlar, secilen_zamanlar):
+  """Her noktaya ham veri sayfasındaki satır numaralarını (ve sıralarını) ekler."""
+  out = {}
+  for z in secilen_zamanlar:
+    pts = [dict(p) for p in tanimlar.get(z, [])]
+    di = bi = 0
+    for gi, p in enumerate(pts):
+      p["gi"] = gi
+      p["main_row"] = 2 + gi
+      p["idx"] = gi + 1
+      p["di"] = di if p["tip"] == "Dış" else None
+      if p["tip"] == "Dış":
+        di += 1
+      if p["bg_var"]:
+        p["bi"] = bi
+        p["bg_row"] = 2 + bi
+        bi += 1
+      else:
+        p["bi"] = None
+        p["bg_row"] = None
+    out[z] = pts
+  return out
+
+
+def fill_raw_sheet(ws, tws, rows, is_bg):
+  """Ham veri sayfasını (örn. 'Gündüz') nokta sayısı kadar satırla doldurur."""
+  ncols = max(tws.max_column, 22)
+  proto_rows = list(range(2, max(tws.max_row, 2) + 1))
+  reset_sheet(ws, min_rows=1 + len(rows))
+  # Başlık satırı (1) şablondan aynen geri yazılır
+  paste_rows(ws, tws, 1, 1, 1, ncols)
+
+  n = len(rows)
+  for k, (pt, parsed) in enumerate(rows):
+    r = 2 + k
+    src_r = proto_rows[proto_index(k, n, len(proto_rows))]
+    for c in range(1, ncols + 1):
+      copy_cell_style(tws.cell(row=src_r, column=c), ws.cell(row=r, column=c))
+    h = tws.row_dimensions[src_r].height
+    if h:
+      ws.row_dimensions[r].height = h
+
+    dno = pt["bg_data_no"] if is_bg else pt["data_no"]
+    ws.cell(row=r, column=1, value=pt["idx"])
+    ws.cell(row=r, column=2, value=pt["ad"] + (" [ARKA PLAN]" if is_bg else ""))
+    ws.cell(row=r, column=3, value=dno)
+    if parsed:
+      anahtarlar = [
+          "baslangic", "bitis", "LC_MAX", "LAFmaxtt", "LASmaxtt", "LAImaxtt",
+          "LAItt", "LAtt", "LCtt", "LZtt", "L10", "L95",
+          "freq_63", "freq_80", "freq_100", "freq_125", "freq_160",
+          "freq_200", "freq_250",
+      ]
+      for col, key in enumerate(anahtarlar, start=4):
+        ws.cell(row=r, column=col, value=parsed.get(key))
+
+
+def build_workbook(template_path, tanimlar, secilen_zamanlar):
+  """Şablonu yükler, nokta sayısına göre tüm sayfaları yeniden kurar.
+
+  tanimlar[zaman] = [ {tip, ad, data_no, parsed, bg_var, bg_data_no,
+                       bg_parsed}, ... ]   (önce iç, sonra dış noktalar)
+  """
+  wb = openpyxl.load_workbook(template_path)
+  tpl = openpyxl.load_workbook(template_path)  # sadece okunacak kopya
+  secili = [z for z in ZAMANLAR if z in secilen_zamanlar]
+  pts_by_z = prepare_points(tanimlar, secili)
+
+  # 1) Ham veri sayfaları
+  for z in ZAMANLAR:
+    for is_bg in (False, True):
+      name = f"{z} Arka Plan" if is_bg else z
+      if name not in wb.sheetnames:
+        continue
+      rows = []
+      if z in secili:
+        for pt in pts_by_z[z]:
+          if is_bg:
+            if pt["bg_var"]:
+              rows.append((pt, pt.get("bg_parsed")))
+          else:
+            rows.append((pt, pt.get("parsed")))
+      fill_raw_sheet(wb[name], tpl[name], rows, is_bg)
+
+  # 2) Blok konumlarını hesapla (hangi sayfada hangi blok kaçıncı satırda)
+  pos = {}
+  for sheet, spec in SPECS.items():
+    cursor = spec["head"][1] + 1 if spec["head"] else 1
+    for z in secili:
+      pre, data, post = spec["blocks"][z]
+      n = kind_count(spec["kind"], pts_by_z[z])
+      if n == 0:
+        continue
+      pre_len = pre[1] - pre[0] + 1
+      post_len = (post[1] - post[0] + 1) if post else 0
+      pos[(sheet, z)] = dict(
+          pre_top=cursor, data_top=cursor + pre_len, n=n,
+          post_top=cursor + pre_len + n,
+      )
+      cursor += pre_len + n + post_len + spec["gap"]
+
+  def rowmap(sheet, z, pt):
+    return pos[(sheet, z)]["data_top"] + kind_index(SPECS[sheet]["kind"], pt)
+
+  # 3) Hesaplama sayfalarını yeniden kur
+  for sheet, spec in SPECS.items():
+    if sheet not in wb.sheetnames:
+      continue
+    ws, tws = wb[sheet], tpl[sheet]
+    ncols = tws.max_column
+    reset_sheet(ws)
+
+    if spec["head"]:
+      paste_rows(ws, tws, spec["head"][0], spec["head"][1], 1, ncols)
+
+    for z in secili:
+      if (sheet, z) not in pos:
+        continue
+      p = pos[(sheet, z)]
+      pre, data, post = spec["blocks"][z]
+      n = p["n"]
+      length = data[1] - data[0] + 1
+
+      paste_rows(ws, tws, pre[0], pre[1], p["pre_top"], ncols)
+
+      pts = kind_points(spec["kind"], pts_by_z[z])
+      for k, pt in enumerate(pts):
+        r = p["data_top"] + k
+        src_r = data[0] + proto_index(k, n, length)
+        for c in range(1, ncols + 1):
+          copy_cell_style(tws.cell(row=src_r, column=c), ws.cell(row=r, column=c))
+        h = tws.row_dimensions[src_r].height
+        if h:
+          ws.row_dimensions[r].height = h
+        for col, val in build_entries(sheet, pt, r, z, rowmap).items():
+          if val is not None:
+            ws.cell(row=r, column=col, value=val)
+
+      # Şablonda veri satırlarının tamamını kapsayan dikey birleştirmeler
+      # (etiket / sınır değeri sütunları) yeni satır sayısına genişletilir
+      for rng in tws.merged_cells.ranges:
+        if rng.min_row == data[0] and rng.max_row == data[1]:
+          anchor = tws.cell(row=rng.min_row, column=rng.min_col).value
+          ws.cell(
+              row=p["data_top"], column=rng.min_col, value=anchor
+          )
+          if n > 1:
+            ws.merge_cells(
+                start_row=p["data_top"], end_row=p["data_top"] + n - 1,
+                start_column=rng.min_col, end_column=rng.max_col,
+            )
+
+      if post:
+        paste_rows(ws, tws, post[0], post[1], p["post_top"], ncols)
+
+  return wb, pts_by_z
+
+
+# ----------------------------------------------------------------------------
+# STREAMLIT ARAYÜZÜ
+# ----------------------------------------------------------------------------
 def nokta_formu(zaman, tip, adet, anahtar_on_eki, varsayilan_ad):
   """Bir zaman dilimi için iç/dış ölçüm noktası giriş alanlarını çizer."""
   noktalar = []
@@ -193,7 +550,7 @@ def render_gurultu_module():
 
   secilen_zamanlar = st.multiselect(
       "Değerlendirme Yapılacak Zaman Dilimleri:",
-      ["Gündüz", "Akşam", "Gece"],
+      ZAMANLAR,
       default=["Gündüz"],
   )
 
@@ -246,94 +603,43 @@ def render_gurultu_module():
       return
 
     try:
-      wb = openpyxl.load_workbook(TEMPLATE_PATH)
-
-      # 1. Ham veri sayfalarını doldur (nokta sayısı kadar satır)
-      for zaman in ["Gündüz", "Akşam", "Gece"]:
-        for is_bg in [False, True]:
-          sheet_name = f"{zaman} Arka Plan" if is_bg else zaman
-          if sheet_name not in wb.sheetnames:
-            continue
-
-          ws = wb[sheet_name]
-
-          # Şablondaki eski değerleri temizle
-          for r in range(2, max(ws.max_row, 30) + 1):
-            for c in range(1, 22):
-              safe_set_cell(ws, r, c, None)
-
-          if zaman not in secilen_zamanlar:
-            continue
-
-          nokta_listesi = tum_olcumpet_tanimlari.get(zaman, [])
-
-          satir_sayisi = (
-              sum(1 for n in nokta_listesi if n["bg_var"])
-              if is_bg
-              else len(nokta_listesi)
+      # CSV dosyalarını oku
+      eksik = 0
+      for zaman in secilen_zamanlar:
+        for nokta in tum_olcumpet_tanimlari[zaman]:
+          nokta["parsed"] = (
+              parse_csv_file(nokta["file"]) if nokta["file"] else None
           )
+          nokta["bg_parsed"] = (
+              parse_csv_file(nokta["bg_file"]) if nokta["bg_file"] else None
+          )
+          if nokta["parsed"] is None:
+            eksik += 1
+          if nokta["bg_var"] and nokta["bg_parsed"] is None:
+            eksik += 1
 
-          # Yeni satırların biçimini 2. satırdan kopyala
-          ensure_rows(ws, 2, satir_sayisi, 21, copy_formulas=False)
-
-          row_idx = 2
-          idx = 1
-          for nokta in nokta_listesi:
-            if is_bg and not nokta["bg_var"]:
-              idx += 1
-              continue
-
-            target_file = nokta["bg_file"] if is_bg else nokta["file"]
-            parsed = parse_csv_file(target_file) if target_file else None
-
-            current_dno = nokta["bg_data_no"] if is_bg else nokta["data_no"]
-            nokta_adi = nokta["ad"] + (" [ARKA PLAN]" if is_bg else "")
-
-            safe_set_cell(ws, row_idx, 1, idx)
-            safe_set_cell(ws, row_idx, 2, nokta_adi)
-            safe_set_cell(ws, row_idx, 3, current_dno)
-
-            # Dosya yüklenmediyse hücreler boş kalır (sahte veri yazılmaz)
-            if parsed:
-              safe_set_cell(ws, row_idx, 4, parsed["baslangic"])
-              safe_set_cell(ws, row_idx, 5, parsed["bitis"])
-              safe_set_cell(ws, row_idx, 6, parsed["LC_MAX"])
-              safe_set_cell(ws, row_idx, 7, parsed["LAFmaxtt"])
-              safe_set_cell(ws, row_idx, 8, parsed["LASmaxtt"])
-              safe_set_cell(ws, row_idx, 9, parsed["LAImaxtt"])
-              safe_set_cell(ws, row_idx, 10, parsed["LAItt"])
-              safe_set_cell(ws, row_idx, 11, parsed["LAtt"])
-              safe_set_cell(ws, row_idx, 12, parsed["LCtt"])
-              safe_set_cell(ws, row_idx, 13, parsed["LZtt"])
-              safe_set_cell(ws, row_idx, 14, parsed["L10"])  # N Sütunu
-              safe_set_cell(ws, row_idx, 15, parsed["L95"])  # O Sütunu
-              safe_set_cell(ws, row_idx, 16, parsed["freq_63"])
-              safe_set_cell(ws, row_idx, 17, parsed["freq_80"])
-              safe_set_cell(ws, row_idx, 18, parsed["freq_100"])
-              safe_set_cell(ws, row_idx, 19, parsed["freq_125"])
-              safe_set_cell(ws, row_idx, 20, parsed["freq_160"])
-              safe_set_cell(ws, row_idx, 21, parsed["freq_200"])
-
-            row_idx += 1
-            idx += 1
-
-      # 2. Hesaplama sayfalarında satır ve formülleri nokta sayısı kadar çoğalt
-      for hs_adi, (tpl_row, cols) in HESAPLAMA_SAYFALARI.items():
-        if hs_adi not in wb.sheetnames:
-          continue
-        for zaman in secilen_zamanlar:
-          if hs_adi.startswith(zaman):
-            adet = len(tum_olcumpet_tanimlari.get(zaman, []))
-            ensure_rows(wb[hs_adi], tpl_row, adet, cols)
+      wb, pts_by_z = build_workbook(
+          TEMPLATE_PATH, tum_olcumpet_tanimlari, secilen_zamanlar
+      )
 
       output = io.BytesIO()
       wb.save(output)
       output.seek(0)
 
-      st.success(
-          "🎉 Gönderdiğin örnek rapora birebir uyumlu Excel dosyan başarıyla"
-          " üretildi!"
-      )
+      st.success("🎉 Excel raporu şablon formatında başarıyla üretildi!")
+      for z in ZAMANLAR:
+        if z in pts_by_z:
+          pts = pts_by_z[z]
+          st.caption(
+              f"{z}: {len(pts)} ölçüm noktası, "
+              f"{sum(1 for p in pts if p['bg_var'])} arka plan ölçümü, "
+              f"{sum(1 for p in pts if p['tip'] == 'Dış')} çevre noktası"
+          )
+      if eksik:
+        st.warning(
+            f"⚠️ {eksik} ölçüm için CSV yüklenmedi; bu satırların değer"
+            " hücreleri boş bırakıldı."
+        )
       st.download_button(
           label="📥 Hesaplama Excel Raporunu İndir",
           data=output,

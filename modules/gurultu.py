@@ -207,14 +207,33 @@ def parse_csv_file(uploaded_file):
         "L95": num("L 95 t"),  # O Sütunu
     }
     debug_hucreler = []
+    # Excel "sep=;" satırını göstermez: Excel'deki satır numaraları dosyadaki
+    # satırlardan 1 eksiktir.
+    excel_lines = (
+        lines[1:] if lines and lines[0].strip().lower().startswith("sep=")
+        else lines
+    )
     for anahtar, (sutun, satir, duzeltme) in FREKANS_HUCRELERI.items():
-      ham = hucre_ham(lines, sutun, satir, ayrac)
-      z_degeri = hucre_oku(lines, sutun, satir, ayrac)
+      hz = anahtar.replace("freq_", "")
+      # 1) Önce başlığa göre oku: "L TO_63 t" (Z ağırlıklı 1/3 oktav bandı)
+      kaynak = f"başlık 'L TO_{hz} t'"
+      z_degeri = None
+      ham = data_map.get(f"L TO_{hz} t")
+      if ham:
+        try:
+          z_degeri = float(ham.replace(",", "."))
+        except ValueError:
+          z_degeri = None
+      # 2) Bulunamazsa sabit hücreden oku (Excel'deki konum)
+      if z_degeri is None:
+        kaynak = f"hücre {sutun}{satir}"
+        ham = hucre_ham(excel_lines, sutun, satir, ayrac)
+        z_degeri = hucre_oku(excel_lines, sutun, satir, ayrac)
       parsed_data[anahtar] = (
           None if z_degeri is None else round(z_degeri - duzeltme, 1)
       )
       debug_hucreler.append(
-          f"{sutun}{satir} = {ham!r} -> {parsed_data[anahtar]}"
+          f"{hz} Hz: {kaynak} = {ham!r} -> A değeri {parsed_data[anahtar]}"
       )
     alan_sayilari = [len(l.split(ayrac)) for l in lines]
     en_cok = max(alan_sayilari) if alan_sayilari else 0

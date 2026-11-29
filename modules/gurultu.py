@@ -118,21 +118,33 @@ SPECS = {
 # ----------------------------------------------------------------------------
 # CSV OKUMA
 # ----------------------------------------------------------------------------
-def hucre_oku(lines, sutun_harfi, satir_no):
-  """CSV'de (Excel'de açılmış gibi) verilen hücrenin sayısal değerini döndürür.
+def ayrac_bul(content):
+  """CSV ayracını tahmin eder (Cesva genelde ';' kullanır)."""
+  if content.count(";") > 0:
+    return ";"
+  if content.count("\t") > 0:
+    return "\t"
+  return ","
 
-  Örn. hucre_oku(lines, "DL", 14) -> 14. satırın DL sütunu. Bulunamazsa veya
-  sayı değilse None döner (Excel'de hücre boş kalır).
-  """
+
+def hucre_ham(lines, sutun_harfi, satir_no, ayrac=";"):
+  """CSV'de (Excel'de açılmış gibi) verilen hücrenin ham metnini döndürür."""
+  if satir_no > len(lines):
+    return None
+  parcalar = lines[satir_no - 1].split(ayrac)
+  idx = column_index_from_string(sutun_harfi) - 1
+  if idx >= len(parcalar):
+    return None
+  return parcalar[idx].strip()
+
+
+def hucre_oku(lines, sutun_harfi, satir_no, ayrac=";"):
+  """Hücrenin sayısal değerini döndürür; yoksa / sayı değilse None."""
+  ham = hucre_ham(lines, sutun_harfi, satir_no, ayrac)
+  if not ham:
+    return None
   try:
-    if satir_no > len(lines):
-      return None
-    parcalar = lines[satir_no - 1].split(";")
-    idx = column_index_from_string(sutun_harfi) - 1
-    if idx >= len(parcalar):
-      return None
-    ham = parcalar[idx].strip().replace(",", ".")
-    return float(ham) if ham else None
+    return float(ham.replace(",", "."))
   except ValueError:
     return None
 
@@ -140,8 +152,9 @@ def hucre_oku(lines, sutun_harfi, satir_no):
 def parse_csv_file(uploaded_file):
   """Cesva SC250 CSV dosyasını okur; başlangıç, bitiş saatleri ve metrikleri çıkarır."""
   try:
-    content = uploaded_file.getvalue().decode("latin1")
+    content = uploaded_file.getvalue().decode("latin1").lstrip("\ufeff\xef\xbb\xbf")
     lines = content.splitlines()
+    ayrac = ayrac_bul(content)
 
     start_time, end_time = "", ""
     final_results_header = []
@@ -193,11 +206,30 @@ def parse_csv_file(uploaded_file):
         "L10": num("L 10 t"),  # N Sütunu
         "L95": num("L 95 t"),  # O Sütunu
     }
+    debug_hucreler = []
     for anahtar, (sutun, satir, duzeltme) in FREKANS_HUCRELERI.items():
-      z_degeri = hucre_oku(lines, sutun, satir)
+      ham = hucre_ham(lines, sutun, satir, ayrac)
+      z_degeri = hucre_oku(lines, sutun, satir, ayrac)
       parsed_data[anahtar] = (
           None if z_degeri is None else round(z_degeri - duzeltme, 1)
       )
+      debug_hucreler.append(
+          f"{sutun}{satir} = {ham!r} -> {parsed_data[anahtar]}"
+      )
+    alan_sayilari = [len(l.split(ayrac)) for l in lines]
+    en_cok = max(alan_sayilari) if alan_sayilari else 0
+    parsed_data["debug"] = {
+        "dosya": getattr(uploaded_file, "name", "?"),
+        "ayrac": repr(ayrac),
+        "satir_sayisi": len(lines),
+        "satir14_alan_sayisi": (
+            alan_sayilari[13] if len(alan_sayilari) > 13 else None
+        ),
+        "en_cok_alanli_satir": (
+            f"{alan_sayilari.index(en_cok) + 1}. satır ({en_cok} alan)"
+        ),
+        "hucreler": debug_hucreler,
+    }
     return parsed_data
   except Exception as e:
     st.error(f"CSV okuma hatası: {e}")
@@ -661,6 +693,19 @@ def render_gurultu_module():
       output.seek(0)
 
       st.success("🎉 Excel raporu şablon formatında başarıyla üretildi!")
+      with st.expander("🔍 CSV okuma kontrolü (frekans hücreleri)"):
+        for z in secilen_zamanlar:
+          for nokta in tum_olcumpet_tanimlari[z]:
+            for etiket, anahtar in (("", "parsed"), (" [ARKA PLAN]", "bg_parsed")):
+              d = (nokta.get(anahtar) or {}).get("debug")
+              if d:
+                st.markdown(f"**{z} - {nokta['ad']}{etiket}** ({d['dosya']})")
+                st.text(
+                    f"ayraç={d['ayrac']} | satır sayısı={d['satir_sayisi']} | "
+                    f"14. satırdaki alan sayısı={d['satir14_alan_sayisi']} | "
+                    f"en çok alanlı satır: {d['en_cok_alanli_satir']}\n"
+                    + "\n".join(d["hucreler"])
+                )
       for z in ZAMANLAR:
         if z in pts_by_z:
           pts = pts_by_z[z]

@@ -5,10 +5,26 @@ from copy import copy
 import openpyxl
 import streamlit as st
 from openpyxl.styles.cell_style import StyleArray
+from openpyxl.utils import column_index_from_string
 
 TEMPLATE_PATH = "Hesaplama Verisi.xlsx"
 
 ZAMANLAR = ["Gündüz", "Akşam", "Gece"]
+
+# 1/3 oktav bant değerleri CSV'deki sabit hücrelerde Z (ağırlıksız) olarak
+# durur. Excel'e A ağırlıklı değer yazılır:
+#     A değeri = CSV hücresi - A_AGIRLIK_DUZELTME
+# anahtar: (sütun harfi, satır no, çıkarılacak A-ağırlık düzeltmesi, dB)
+# Excel çıktısında P..V sütunlarına sırasıyla yazılır.
+FREKANS_HUCRELERI = {
+    "freq_63": ("DL", 14, 26.2),
+    "freq_80": ("DM", 14, 22.5),
+    "freq_100": ("DN", 14, 19.1),
+    "freq_125": ("DO", 14, 16.1),
+    "freq_160": ("DP", 14, 13.4),
+    "freq_200": ("DQ", 14, 10.9),
+    "freq_250": ("DR", 14, 8.6),
+}
 
 # ----------------------------------------------------------------------------
 # ŞABLON YAPISI
@@ -102,6 +118,25 @@ SPECS = {
 # ----------------------------------------------------------------------------
 # CSV OKUMA
 # ----------------------------------------------------------------------------
+def hucre_oku(lines, sutun_harfi, satir_no):
+  """CSV'de (Excel'de açılmış gibi) verilen hücrenin sayısal değerini döndürür.
+
+  Örn. hucre_oku(lines, "DL", 14) -> 14. satırın DL sütunu. Bulunamazsa veya
+  sayı değilse None döner (Excel'de hücre boş kalır).
+  """
+  try:
+    if satir_no > len(lines):
+      return None
+    parcalar = lines[satir_no - 1].split(";")
+    idx = column_index_from_string(sutun_harfi) - 1
+    if idx >= len(parcalar):
+      return None
+    ham = parcalar[idx].strip().replace(",", ".")
+    return float(ham) if ham else None
+  except ValueError:
+    return None
+
+
 def parse_csv_file(uploaded_file):
   """Cesva SC250 CSV dosyasını okur; başlangıç, bitiş saatleri ve metrikleri çıkarır."""
   try:
@@ -144,7 +179,7 @@ def parse_csv_file(uploaded_file):
       except ValueError:
         return 0.0
 
-    return {
+    parsed_data = {
         "baslangic": start_time,
         "bitis": end_time,
         "LC_MAX": num("L C F max t"),
@@ -157,14 +192,13 @@ def parse_csv_file(uploaded_file):
         "LZtt": num("L Z t"),
         "L10": num("L 10 t"),  # N Sütunu
         "L95": num("L 95 t"),  # O Sütunu
-        "freq_63": num("63 Hz"),
-        "freq_80": num("80 Hz"),
-        "freq_100": num("100 Hz"),
-        "freq_125": num("125 Hz"),
-        "freq_160": num("160 Hz"),
-        "freq_200": num("200 Hz"),
-        "freq_250": num("250 Hz"),
     }
+    for anahtar, (sutun, satir, duzeltme) in FREKANS_HUCRELERI.items():
+      z_degeri = hucre_oku(lines, sutun, satir)
+      parsed_data[anahtar] = (
+          None if z_degeri is None else round(z_degeri - duzeltme, 1)
+      )
+    return parsed_data
   except Exception as e:
     st.error(f"CSV okuma hatası: {e}")
     return None

@@ -8,3 +8,4 @@ Pillow
 pdfplumber
 pypyodbc
 reportlab
+google-genai

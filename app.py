@@ -133,7 +133,7 @@ if check_login():
     with st.sidebar.form("ai_soru_formu", clear_on_submit=True):
         kullanici_sorusu = st.text_area(
             "Soru veya mevzuat araması:",
-            placeholder="Örn: Güncel iş hijyeni mevzuatı veya TS ISO 1996-2 ölçüm kriterleri...",
+            placeholder="Örn: İş hijyeni mevzuatı veya TS ISO 1996-2 ölçüm kriterleri...",
             height=80,
         )
         col_gonder, col_temizle = st.columns([2, 1])
@@ -154,19 +154,17 @@ if check_login():
                 sistem_talimati = (
                     "Sen ASYA Asbest Danışmanlık ve Laboratuvar Hizmetleri otomasyon panelindeki "
                     "teknik ve mevzuat asistanısın. Türkçe, net ve maddeli yanıt ver. "
-                    "Güncel yönetmelik, tebliğ, sınır değer veya standart sorularında web araması kullanarak "
-                    "güncel bilgiye dayan ve ilgili yönetmelik, tebliğ veya standart adını açıkça belirt. "
-                    "Laboratuvarın akredite olduğu kapsam ve metotları öncelikli olarak dikkate al:\n"
+                    "İlgili yönetmelik, tebliğ veya standart adını açıkça belirt ve "
+                    "laboratuvarın akredite olduğu kapsam ve metotları öncelikli olarak dikkate al:\n"
                     + AKREDITASYON_KAPSAM_OZETI
                 )
 
-                with st.sidebar.spinner("Araştırılıyor ve yanıtlanıyor..."):
+                with st.sidebar.spinner("Yanıt hazırlanıyor..."):
                     yanit = client.models.generate_content(
-                        model="gemini-3.8-flash",
+                        model="gemini-3.5-flash-lite",
                         contents=kullanici_sorusu.strip(),
                         config=types.GenerateContentConfig(
                             system_instruction=sistem_talimati,
-                            tools=[{"google_search": {}}],
                             temperature=0.2,
                         ),
                     )

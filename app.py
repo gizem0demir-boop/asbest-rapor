@@ -1,6 +1,8 @@
 from datetime import datetime
 import os
 import re
+from google import genai
+from google.genai import types
 import pandas as pd
 import streamlit as st
 
@@ -14,9 +16,6 @@ from modules.kalite import render_kalite_yonetim_module
 from modules.toz import render_toz_module
 from modules.yikim_plani_modulu import render as render_yikim_module
 from modules.gurultu import render_gurultu_module  # Çevresel Gürültü Modülü
-
-# PDF Parser Modülü İçe Aktarımı
-from utils.pdf_parser import parse_asbestos_pdf_report
 
 # Sayfa Konfigürasyonu
 st.set_page_config(
@@ -56,6 +55,41 @@ ROL_KATEGORILERI = {
     ],
 }
 
+# TÜRKAK Akreditasyon Kapsam Özeti (AB-1358-T)
+AKREDITASYON_KAPSAM_OZETI = """
+Kurum: ASYA Asbest Danışmanlık ve Laboratuvar Hizmetleri İnşaat Ticaret Ltd. Şti.
+Akreditasyon No: AB-1358-T | Standart: TS EN ISO/IEC 17025:2017 | Revizyon: 08 (25.09.2026)
+
+Akredite Kapsam ve Metotlar:
+1. İş Hijyeni - Cihaz ile Gaz Ölçümü:
+   - Oksijen (O2) Tayini: NIOSH NMAM 6601 (Elektrokimyasal Hücre Metodu)
+   - Karbon Monoksit (CO) Tayini: NIOSH NMAM 6604 (Elektrokimyasal Hücre Metodu)
+   - Hidrojen Sülfür (H2S) Tayini: İşletme İçi Metot "TL.70.22.02" (Elektrokimyasal Hücre Metodu)
+   - Metan (CH4 %LEL) Tayini: İşletme İçi Metot "TL.70.22.02" (Katalitik Hücre Metodu)
+2. İş Hijyeni - Dedektör Tüple Gaz Ölçümü:
+   - Zehirli Gaz veya Buhar Konsantrasyonlarının Tayini (Toluen, Benzen, Karbon Monoksit, Hidrojen Sülfit, Oksijen, Ksilen, Karbon Dioksit): ASTM D4490-23 (Dedektör Tüple Anlık Ölçüm)
+3. İş Hijyeni - Toz Ölçümü:
+   - Toplam ve Solunabilir Toz Tayini: HSE-MDHS 14/3, MDHS 14/4 (Pompa ile Filtreye Numune Alma, Gravimetrik Metot)
+4. İş Hijyeni - Gürültü:
+   - Çalışma Ortamında Maruz Kalınan Gürültünün Ölçülmesi: TS EN ISO 9612
+   - Endüstriyel Tesislerde Ortam Gürültü Seviyesinin Tespiti: TS ISO 1996-2 (Madde 9.2.2)
+5. İş Hijyeni - Titreşim:
+   - Elle İletilen Titreşimin Ölçülmesi ve Değerlendirilmesi: TS EN ISO 5349-1, TS EN ISO 5349-2
+   - Tüm Vücudun Titreşime Maruz Kalmasının Ölçülmesi ve Değerlendirilmesi: TS ISO 2631-1 (TS EN 1032+A1 ile birlikte)
+6. İş Hijyeni - Aydınlatma:
+   - İş Yerlerindeki Aydınlatma/Işık Şiddeti Düzeyinin Ölçümü: COHSR-928-1-IPG-039
+7. İş Hijyeni - Termal Konfor:
+   - PMV ve PPD İndislerinin Tayini: TS EN ISO 7730
+   - WBGT Isı Stresi Değerlendirilmesi: TS EN ISO 7243
+8. İş Hijyeni - Asbest ve Diğer Lifsi Tozlar:
+   - Liflerin Sayımı (PCM): NIOSH NMAM 7400, HSG 248 2/5+A1 (Aseton ile Filtre Şeffaflaştırma ve Triasetin ile Gömme, Faz Kontrast Mikroskobu)
+   - Katı Malzemelerde Asbest Tür Tayini ve Yarı Kantitatif Analiz (Krizotil, Amosit, Krosidolit, Aktinolit, Antofilit, Tremolit - PLM): NIOSH NMAM 9002
+   - Katı Malzemelerde Asbest Tür Tayini (Krizotil, Amosit, Krosidolit, Aktinolit, Antofilit, Tremolit - PLM): HSG 248 2/4+A2
+9. Çevresel Deneyler - Akustik-Gürültü:
+   - Çevre Gürültüsünün Tarifi, Ölçülmesi ve Değerlendirilmesi - Bölüm 1: TS ISO 1996-1
+   - Çevresel Gürültünün Tanımı, Ölçümü ve Değerlendirilmesi - Bölüm 2: TS ISO 1996-2
+"""
+
 
 # ---------------------------------------------------------
 # GÜVENLİK KONTROLÜ (Giriş Yapılmadıysa Alt Kodlar Çalışmaz)
@@ -79,41 +113,6 @@ if check_login():
     )
     st.sidebar.markdown("---")
 
-    # 📄 Global Belge / PDF Yükleme Alanı
-    st.sidebar.subheader("📥 Hızlı Belge Okuyucu")
-    uploaded_pdf = st.sidebar.file_uploader("Asbest Deney Raporu (PDF)", type=["pdf"])
-
-    parsed_pdf_data = None
-    if uploaded_pdf is not None:
-        temp_pdf_path = "temp_rapor.pdf"
-        with open(temp_pdf_path, "wb") as f:
-            f.write(uploaded_pdf.getbuffer())
-        try:
-            parsed_pdf_data = parse_asbestos_pdf_report(temp_pdf_path)
-
-            ada_val = parsed_pdf_data.get("ada", "-")
-            parsel_val = parsed_pdf_data.get("parsel", "-")
-            ada_parsel_str = (
-                f"{ada_val} Ada {parsel_val} Parsel"
-                if ada_val != "-" or parsel_val != "-"
-                else "-"
-            )
-
-            st.session_state["son_okunan_pdf_data"] = {
-                "yapi_adresi": parsed_pdf_data.get("adres", "-"),
-                "ada_parsel": ada_parsel_str,
-                "musteri_adi": parsed_pdf_data.get("musteri_adi", ""),
-            }
-
-            st.sidebar.success("✅ PDF Raporu Başarıyla Okundu ve Hafızaya Alındı!")
-        except Exception as e:
-            st.sidebar.error(f"❌ PDF Okuma Hatası: {e}")
-        finally:
-            if os.path.exists(temp_pdf_path):
-                os.remove(temp_pdf_path)
-
-    st.sidebar.markdown("---")
-
     # --- ROL BAZLI KATEGORİ FİLTRELEME ---
     rol = st.session_state["role"]
     kategori_secenekleri = ["-- Seçiniz --"] + ROL_KATEGORILERI.get(rol, [])
@@ -122,6 +121,67 @@ if check_login():
         "📂 İşlem Kategorisi Seçin:",
         kategori_secenekleri,
     )
+
+    st.sidebar.markdown("---")
+
+    # 🤖 Yapay Zekâ Soru-Cevap ve Mevzuat Asistanı
+    st.sidebar.subheader("🤖 Yapay Zekâ Asistanı")
+
+    if "ai_messages" not in st.session_state:
+        st.session_state["ai_messages"] = []
+
+    with st.sidebar.form("ai_soru_formu", clear_on_submit=True):
+        kullanici_sorusu = st.text_area(
+            "Soru veya mevzuat araması:",
+            placeholder="Örn: Güncel iş hijyeni mevzuatı veya TS ISO 1996-2 ölçüm kriterleri...",
+            height=80,
+        )
+        col_gonder, col_temizle = st.columns([2, 1])
+        soru_gonder = col_gonder.form_submit_button("Sor", use_container_width=True)
+        sohbet_temizle = col_temizle.form_submit_button("Temizle", use_container_width=True)
+
+    if sohbet_temizle:
+        st.session_state["ai_messages"] = []
+        st.rerun()
+
+    if soru_gonder and kullanici_sorusu.strip():
+        api_key = os.getenv("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY", "")
+        if not api_key:
+            st.sidebar.error("🔑 GEMINI_API_KEY tanımlı değil.")
+        else:
+            try:
+                client = genai.Client(api_key=api_key)
+                sistem_talimati = (
+                    "Sen ASYA Asbest Danışmanlık ve Laboratuvar Hizmetleri otomasyon panelindeki "
+                    "teknik ve mevzuat asistanısın. Türkçe, net ve maddeli yanıt ver. "
+                    "Güncel yönetmelik, tebliğ, sınır değer veya standart sorularında web araması kullanarak "
+                    "güncel bilgiye dayan ve ilgili yönetmelik, tebliğ veya standart adını açıkça belirt. "
+                    "Laboratuvarın akredite olduğu kapsam ve metotları öncelikli olarak dikkate al:\n"
+                    + AKREDITASYON_KAPSAM_OZETI
+                )
+
+                with st.sidebar.spinner("Araştırılıyor ve yanıtlanıyor..."):
+                    yanit = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=kullanici_sorusu.strip(),
+                        config=types.GenerateContentConfig(
+                            system_instruction=sistem_talimati,
+                            tools=[{"google_search": {}}],
+                            temperature=0.2,
+                        ),
+                    )
+
+                cevap_metni = yanit.text or "Yanıt üretilemedi."
+                st.session_state["ai_messages"].append(
+                    {"soru": kullanici_sorusu.strip(), "cevap": cevap_metni}
+                )
+            except Exception as e:
+                st.sidebar.error(f"❌ Yapay zekâ yanıt hatası: {e}")
+
+    for item in reversed(st.session_state["ai_messages"][-5:]):
+        st.sidebar.markdown(f"**Soru:** {item['soru']}")
+        st.sidebar.markdown(item["cevap"])
+        st.sidebar.markdown("---")
 
     if rol == "misafir":
         st.info("ℹ️ Gözlemci (Misafir) modundasınız. Yalnızca görüntüleme yapabilirsiniz.")
@@ -144,11 +204,6 @@ if check_login():
             st.title("📊 Raporlama İşlemleri")
             st.warning("⚠️ Lütfen sol menüden oluşturmak istediğiniz **Rapor Türünü** seçin.")
         elif rapor_turu == "🔬 Asbest Tür Tayini Raporu":
-            if parsed_pdf_data:
-                st.info(
-                    f"💡 Yüklenen PDF'ten gelen Müşteri: **{parsed_pdf_data.get('musteri_adi')}** | "
-                    f"Adres: **{parsed_pdf_data.get('adres')}**"
-                )
             render_asbest_module()
         elif rapor_turu == "💨 Toz Ölçüm Raporu":
             render_toz_module()

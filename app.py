@@ -162,7 +162,7 @@ if check_login():
 
                 with st.sidebar.spinner("Araştırılıyor ve yanıtlanıyor..."):
                     yanit = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model="gemini-3.8-flash",
                         contents=kullanici_sorusu.strip(),
                         config=types.GenerateContentConfig(
                             system_instruction=sistem_talimati,

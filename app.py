@@ -124,20 +124,20 @@ if check_login():
 
     st.sidebar.markdown("---")
 
-    # 🤖 Yapay Zekâ Soru-Cevap ve Mevzuat Asistanı
-    st.sidebar.subheader("🤖 Yapay Zekâ Asistanı")
+    # 🤖 Yapay Zekâ Teknik & Mevzuat Analiz Asistanı
+    st.sidebar.subheader("🤖 Teknik & Mevzuat Asistanı")
 
     if "ai_messages" not in st.session_state:
         st.session_state["ai_messages"] = []
 
     with st.sidebar.form("ai_soru_formu", clear_on_submit=True):
         kullanici_sorusu = st.text_area(
-            "Soru veya mevzuat araması:",
-            placeholder="Örn: İş hijyeni mevzuatı veya TS ISO 1996-2 ölçüm kriterleri...",
-            height=80,
+            "Teknik analiz veya mevzuat sorusu:",
+            placeholder="Örn: PLM analizinde RI sıvısı seçimi ve krizotil/antofilit ayrımında kritik noktalar...",
+            height=90,
         )
         col_gonder, col_temizle = st.columns([2, 1])
-        soru_gonder = col_gonder.form_submit_button("Sor", use_container_width=True)
+        soru_gonder = col_gonder.form_submit_button("Analiz Et", use_container_width=True)
         sohbet_temizle = col_temizle.form_submit_button("Temizle", use_container_width=True)
 
     if sohbet_temizle:
@@ -152,20 +152,41 @@ if check_login():
             try:
                 client = genai.Client(api_key=api_key)
                 sistem_talimati = (
-                    "Sen ASYA Asbest Danışmanlık ve Laboratuvar Hizmetleri otomasyon panelindeki "
-                    "teknik ve mevzuat asistanısın. Türkçe, net ve maddeli yanıt ver. "
-                    "İlgili yönetmelik, tebliğ veya standart adını açıkça belirt ve "
-                    "laboratuvarın akredite olduğu kapsam ve metotları öncelikli olarak dikkate al:\n"
+                    "Sen ASYA Asbest Danışmanlık ve Laboratuvar Hizmetleri (TÜRKAK AB-1358-T, TS EN ISO/IEC 17025:2017) "
+                    "bünyesinde çalışan kıdemli bir laboratuvar teknik uzmanı ve kalite yönetim danışmanısın. "
+                    "Kullanıcının sorularına yüzeysel mevzuat özeti vermek yerine, doğrudan mühendislik ve laboratuvar "
+                    "pratiğine dayalı KAPSAMLI TEKNİK ANALİZ sun.\n\n"
+                    "Yanıtlarında şu ilkeleri uygula:\n"
+                    "1. Sorunun teknik kök nedenini, ölçüm/analiz fiziğini veya metodolojik gerekçesini detaylı açıkla.\n"
+                    "2. İlgili ulusal mevzuat (yönetmelik/tebliğ) ile uluslararası standartları (TS ISO 1996-1/2, HSG 248, "
+                    "NIOSH 7400/9002, MDHS 14/3-4, ISO 9612, ISO 5349, ISO 2631, ISO 7730/7243 vb.) madde ve uygulama "
+                    "detaylarıyla ilişkilendir.\n"
+                    "3. Laboratuvarın AB-1358-T akreditasyon kapsamındaki metotları, cihaz/numune hazırlık adımlarını ve "
+                    "kalite kontrol (belirsizlik, kalibrasyon, doğrulama, girişim/hata kaynakları) noktalarını vurgula.\n"
+                    "4. Yanıtları okunaklı alt başlıklar, maddeler ve gerektiğinde karşılaştırmalı açıklamalarla yapılandır; "
+                    "kısa geçiştirme yapma.\n\n"
+                    "Kurum Akreditasyon Kapsamı:\n"
                     + AKREDITASYON_KAPSAM_OZETI
                 )
 
-                with st.sidebar.spinner("Yanıt hazırlanıyor..."):
+                gecmis_metni = ""
+                for msg in st.session_state["ai_messages"][-4:]:
+                    gecmis_metni += f"Önceki Soru: {msg['soru']}\nÖnceki Analiz: {msg['cevap']}\n---\n"
+
+                tam_icerik = (
+                    f"{gecmis_metni}Güncel Soru:\n{kullanici_sorusu.strip()}"
+                    if gecmis_metni
+                    else kullanici_sorusu.strip()
+                )
+
+                with st.sidebar.spinner("Kapsamlı teknik analiz hazırlanıyor..."):
                     yanit = client.models.generate_content(
                         model="gemini-3.5-flash-lite",
-                        contents=kullanici_sorusu.strip(),
+                        contents=tam_icerik,
                         config=types.GenerateContentConfig(
                             system_instruction=sistem_talimati,
-                            temperature=0.2,
+                            temperature=0.35,
+                            max_output_tokens=2048,
                         ),
                     )
 
@@ -176,10 +197,10 @@ if check_login():
             except Exception as e:
                 st.sidebar.error(f"❌ Yapay zekâ yanıt hatası: {e}")
 
-    for item in reversed(st.session_state["ai_messages"][-5:]):
-        st.sidebar.markdown(f"**Soru:** {item['soru']}")
-        st.sidebar.markdown(item["cevap"])
-        st.sidebar.markdown("---")
+    for idx, item in enumerate(reversed(st.session_state["ai_messages"][-5:])):
+        with st.sidebar.expander(f"📌 {item['soru'][:45]}...", expanded=(idx == 0)):
+            st.markdown(f"**Soru:** {item['soru']}")
+            st.markdown(item["cevap"])
 
     if rol == "misafir":
         st.info("ℹ️ Gözlemci (Misafir) modundasınız. Yalnızca görüntüleme yapabilirsiniz.")

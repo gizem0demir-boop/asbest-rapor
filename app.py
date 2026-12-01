@@ -1,11 +1,11 @@
 from datetime import datetime
-import pandas as pd
-import re
-import streamlit as st
 import os
+import re
+import pandas as pd
+import streamlit as st
 
 # Güvenlik ve Yetkilendirme Modülü İçe Aktarımı
-from auth import check_login
+from auth import check_login, load_users_df, KULLANICI_DOSYASI
 
 # Modül içe aktarımları
 from modules.asbest import render_asbest_module
@@ -13,15 +13,49 @@ from modules.ayp import render_ayp_module
 from modules.kalite import render_kalite_yonetim_module
 from modules.toz import render_toz_module
 from modules.yikim_plani_modulu import render as render_yikim_module
-from modules.gurultu import render_gurultu_module  # Çevresel Gürültü Modülü eklendi
+from modules.gurultu import render_gurultu_module  # Çevresel Gürültü Modülü
 
 # PDF Parser Modülü İçe Aktarımı
 from utils.pdf_parser import parse_asbestos_pdf_report
 
 # Sayfa Konfigürasyonu
 st.set_page_config(
-    page_title="ASYA Asbest & Laboratuvar Otomasyonu", page_icon="🧪", layout="wide"
+    page_title="ASYA Asbest & Laboratuvar Otomasyonu",
+    page_icon="🧪",
+    layout="wide",
 )
+
+# Rol - Kategori Yetki Tanımları
+ROL_KATEGORILERI = {
+    "yonetici": [
+        "📊 Raporlama İşlemleri",
+        "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
+        "🔊 Çevresel Gürültü Modülü",
+        "🧪 ISO/IEC 17025 Kalite Yönetimi",
+        "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)",
+    ],
+    "kalite_asbest_yoneticisi": [
+        "📊 Raporlama İşlemleri",
+        "🔊 Çevresel Gürültü Modülü",
+        "🧪 ISO/IEC 17025 Kalite Yönetimi",
+    ],
+    "asbest_uzmani": [
+        "📊 Raporlama İşlemleri",
+    ],
+    "yikim_uzmani": [
+        "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
+    ],
+    "cevresel_gurultu_uzmani": [
+        "🔊 Çevresel Gürültü Modülü",
+    ],
+    "misafir": [
+        "📊 Raporlama İşlemleri",
+        "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
+        "🔊 Çevresel Gürültü Modülü",
+        "🧪 ISO/IEC 17025 Kalite Yönetimi",
+    ],
+}
+
 
 # ---------------------------------------------------------
 # GÜVENLİK KONTROLÜ (Giriş Yapılmadıysa Alt Kodlar Çalışmaz)
@@ -32,7 +66,7 @@ if check_login():
     st.sidebar.title("🧪 Laboratuvar Modülü")
     st.sidebar.write(f"👤 Kullanıcı: **{st.session_state['username']}**")
     st.sidebar.write(f"🏷️ Rol: **{st.session_state['role']}**")
-    
+
     if st.sidebar.button("Çıkış Yap"):
         st.session_state["logged_in"] = False
         st.session_state["username"] = ""
@@ -56,17 +90,21 @@ if check_login():
             f.write(uploaded_pdf.getbuffer())
         try:
             parsed_pdf_data = parse_asbestos_pdf_report(temp_pdf_path)
-            
+
             ada_val = parsed_pdf_data.get("ada", "-")
             parsel_val = parsed_pdf_data.get("parsel", "-")
-            ada_parsel_str = f"{ada_val} Ada {parsel_val} Parsel" if ada_val != "-" or parsel_val != "-" else "-"
-            
+            ada_parsel_str = (
+                f"{ada_val} Ada {parsel_val} Parsel"
+                if ada_val != "-" or parsel_val != "-"
+                else "-"
+            )
+
             st.session_state["son_okunan_pdf_data"] = {
                 "yapi_adresi": parsed_pdf_data.get("adres", "-"),
                 "ada_parsel": ada_parsel_str,
                 "musteri_adi": parsed_pdf_data.get("musteri_adi", ""),
             }
-            
+
             st.sidebar.success("✅ PDF Raporu Başarıyla Okundu ve Hafızaya Alındı!")
         except Exception as e:
             st.sidebar.error(f"❌ PDF Okuma Hatası: {e}")
@@ -78,37 +116,7 @@ if check_login():
 
     # --- ROL BAZLI KATEGORİ FİLTRELEME ---
     rol = st.session_state["role"]
-    kategori_secenekleri = ["-- Seçiniz --"]
-
-    if rol == "yonetici":
-        kategori_secenekleri.extend([
-            "📊 Raporlama İşlemleri",
-            "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
-            "🔊 Çevresel Gürültü Modülü",
-            "🧪 ISO/IEC 17025 Kalite Yönetimi",
-            "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)"
-        ])
-    elif rol == "yikim_uzmani":
-        kategori_secenekleri.extend([
-            "🏗️ Yıkım Planı ve Yasal Evrak Modülü"
-        ])
-    elif rol == "asbest_uzmani":
-        kategori_secenekleri.extend([
-            "📊 Raporlama İşlemleri"
-        ])
-    elif rol == "kalite_asbest_yoneticisi":
-        kategori_secenekleri.extend([
-            "📊 Raporlama İşlemleri",
-            "🔊 Çevresel Gürültü Modülü",
-            "🧪 ISO/IEC 17025 Kalite Yönetimi"
-        ])
-    elif rol == "misafir":
-        kategori_secenekleri.extend([
-            "📊 Raporlama İşlemleri",
-            "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
-            "🔊 Çevresel Gürültü Modülü",
-            "🧪 ISO/IEC 17025 Kalite Yönetimi"
-        ])
+    kategori_secenekleri = ["-- Seçiniz --"] + ROL_KATEGORILERI.get(rol, [])
 
     ana_kategori = st.sidebar.selectbox(
         "📂 İşlem Kategorisi Seçin:",
@@ -137,7 +145,10 @@ if check_login():
             st.warning("⚠️ Lütfen sol menüden oluşturmak istediğiniz **Rapor Türünü** seçin.")
         elif rapor_turu == "🔬 Asbest Tür Tayini Raporu":
             if parsed_pdf_data:
-                st.info(f"💡 Yüklenen PDF'ten gelen Müşteri: **{parsed_pdf_data.get('musteri_adi')}** | Adres: **{parsed_pdf_data.get('adres')}**")
+                st.info(
+                    f"💡 Yüklenen PDF'ten gelen Müşteri: **{parsed_pdf_data.get('musteri_adi')}** | "
+                    f"Adres: **{parsed_pdf_data.get('adres')}**"
+                )
             render_asbest_module()
         elif rapor_turu == "💨 Toz Ölçüm Raporu":
             render_toz_module()
@@ -190,18 +201,42 @@ if check_login():
     elif ana_kategori == "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)":
         if rol == "yonetici":
             st.title("⚙️ Yönetici Paneli - Kullanıcı ve Yetki Yönetimi")
-            st.info("Aşağıdaki tablo üzerinden 'kullanicilar.xlsx' dosyasındaki kullanıcıları ve rolleri düzenleyebilirsiniz.")
-            
-            excel_path = "kullanicilar.xlsx"
-            if os.path.exists(excel_path):
-                df_users_edit = pd.read_excel(excel_path)
-                duzenlenen_df = st.data_editor(df_users_edit, num_rows="dynamic")
-                
+            st.info(
+                f"Aşağıdaki tablo üzerinden '{KULLANICI_DOSYASI}' dosyasındaki kullanıcıları ve rolleri düzenleyebilirsiniz."
+            )
+
+            if os.path.exists(KULLANICI_DOSYASI):
+                df_users_edit = load_users_df(KULLANICI_DOSYASI)
+                mevcut_roller = sorted(
+                    set(ROL_KATEGORILERI.keys()) | set(df_users_edit["rol"].unique())
+                )
+
+                duzenlenen_df = st.data_editor(
+                    df_users_edit,
+                    num_rows="dynamic",
+                    use_container_width=True,
+                    column_config={
+                        "kullanici_adi": st.column_config.TextColumn(
+                            "Kullanıcı Adı", required=True
+                        ),
+                        "sifre": st.column_config.TextColumn(
+                            "Şifre", required=True
+                        ),
+                        "rol": st.column_config.SelectboxColumn(
+                            "Rol", options=mevcut_roller, required=True
+                        ),
+                    },
+                )
+
                 if st.button("Değişiklikleri Kaydet"):
-                    duzenlenen_df.to_excel(excel_path, index=False)
+                    temiz_df = duzenlenen_df.copy()
+                    for col in ["kullanici_adi", "sifre", "rol"]:
+                        temiz_df[col] = temiz_df[col].fillna("").astype(str).str.strip()
+                    temiz_df = temiz_df[temiz_df["kullanici_adi"] != ""]
+                    temiz_df.to_excel(KULLANICI_DOSYASI, index=False)
                     st.success("Kullanıcı listesi başarıyla güncellendi!")
             else:
-                st.error("kullanicilar.xlsx dosyası bulunamadı!")
+                st.error(f"{KULLANICI_DOSYASI} dosyası bulunamadı!")
         else:
             st.error("🚫 Bu sayfaya erişim yetkiniz yok.")
 

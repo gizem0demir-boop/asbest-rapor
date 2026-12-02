@@ -454,6 +454,3 @@ def parse_asbest_tutanak(file):
     ).write(debug_detected_rows)
 
     return info, samples
-```[cite: 5, 6]
-
-Bunu `app.py` içine yapıştırıp kaydettiğinde sol menüde **📐 Gürültü Haritalaması** başlığı ayrı bir modül olarak açılır; `modüller/gurultu_harita.py` dosyası da hazır olduğunda doğrudan çalışır[cite: 5, 6].

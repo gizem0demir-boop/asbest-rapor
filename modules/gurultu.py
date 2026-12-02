@@ -606,8 +606,8 @@ def nokta_formu(zaman, tip, adet, anahtar_on_eki, varsayilan_ad):
   return noktalar
 
 
-def render_gurultu_module():
-  st.title("🔊 Çevresel Gürültü ve Müzik Yayın Ruhsatı Modülü")
+def render_hesaplama_sekmesi():
+  """Excel hesaplama raporu sekmesi. (zaman dilimleri, noktalar) döndürür."""
   st.markdown(
       "Orijinal Şablon Entegrasyon Motoru (Gönderdiğin Rapor Formatıyla Birebir"
       " Uyumlu)"
@@ -621,7 +621,7 @@ def render_gurultu_module():
 
   if not secilen_zamanlar:
     st.warning("⚠️ Lütfen en az bir zaman dilimi seçin.")
-    return
+    return None
 
   st.markdown("---")
   col1, col2 = st.columns(2)
@@ -665,7 +665,7 @@ def render_gurultu_module():
       st.error(
           f"⚠️ '{TEMPLATE_PATH}' şablon dosyası sunucu dizininde bulunamadı!"
       )
-      return
+      return secilen_zamanlar, tum_olcumpet_tanimlari
 
     try:
       # CSV dosyalarını oku
@@ -715,3 +715,271 @@ def render_gurultu_module():
       )
     except Exception as e:
       st.error(f"Excel işlenirken hata oluştu: {e}")
+  return secilen_zamanlar, tum_olcumpet_tanimlari
+
+
+# ----------------------------------------------------------------------------
+# EK-4 ÖLÇÜM FOTOĞRAFLARI (Word çıktısı)
+# ----------------------------------------------------------------------------
+FOTO_FONT = "Verdana"
+FOTO_GORSEL_TIPLERI = ["jpg", "jpeg", "png"]
+SAYFA_ICERIK_GENISLIGI_CM = 17.0  # A4 (21 cm) - sol/sağ 2'şer cm
+SAYFA_ICERIK_YUKSEKLIGI_CM = 26.0  # A4 (29.7 cm) - üst/alt 1,5'ar cm (pay dahil)
+NOKTA_SATIR_YUKSEKLIGI_CM = 8.7  # sayfada 3 ölçüm noktası
+NOKTA_FOTO_MAX_YUKSEKLIK_CM = 7.6  # başlık satırı için pay bırakılmış
+
+
+def foto_hazirla(yuklenen, max_px=1400):
+  """Fotoğrafı döndürme bilgisine göre düzeltir, küçültür, JPEG'e çevirir."""
+  from PIL import Image, ImageOps
+
+  img = Image.open(io.BytesIO(yuklenen.getvalue()))
+  img = ImageOps.exif_transpose(img).convert("RGB")
+  img.thumbnail((max_px, max_px))
+  buf = io.BytesIO()
+  img.save(buf, "JPEG", quality=85)
+  buf.seek(0)
+  return buf, img.size
+
+
+def foto_sigdir(boyut, max_w_cm, max_h_cm):
+  """En-boy oranını koruyarak kutuya sığan boyutu (cm) hesaplar."""
+  w, h = boyut
+  olcek = min(max_w_cm / w, max_h_cm / h)
+  return w * olcek, h * olcek
+
+
+def _docx_hazirla():
+  from docx import Document
+  from docx.oxml.ns import qn
+  from docx.shared import Cm, Pt
+
+  doc = Document()
+  sec = doc.sections[0]
+  sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
+  sec.left_margin = sec.right_margin = Cm(2.0)
+  sec.top_margin = sec.bottom_margin = Cm(1.5)
+  sec.header_distance = sec.footer_distance = Cm(0.8)
+
+  normal = doc.styles["Normal"]
+  normal.font.name = FOTO_FONT
+  normal.font.size = Pt(10)
+  normal.element.rPr.rFonts.set(qn("w:eastAsia"), FOTO_FONT)
+  normal.paragraph_format.space_before = Pt(0)
+  normal.paragraph_format.space_after = Pt(0)
+  return doc
+
+
+def _sayfa_baslat(doc, sayfa_sonu=True):
+  """Yeni sayfayı başlatan, 1 pt yüksekliğinde görünmez paragraf ekler."""
+  from docx.enum.text import WD_LINE_SPACING
+  from docx.shared import Pt
+
+  p = doc.add_paragraph()
+  pf = p.paragraph_format
+  pf.page_break_before = sayfa_sonu
+  pf.space_before = pf.space_after = Pt(0)
+  pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+  pf.line_spacing = Pt(1)
+  return p
+
+
+def _tablo(doc, satir, sutun, genislik_cm):
+  from docx.enum.table import WD_TABLE_ALIGNMENT
+  from docx.shared import Cm
+
+  t = doc.add_table(rows=satir, cols=sutun)
+  t.style = "Table Grid"
+  t.alignment = WD_TABLE_ALIGNMENT.CENTER
+  t.autofit = False
+  for row in t.rows:
+    for c in row.cells:
+      c.width = Cm(genislik_cm / sutun)
+  return t
+
+
+def _satir_yuksekligi(row, cm):
+  from docx.enum.table import WD_ROW_HEIGHT_RULE
+  from docx.shared import Cm
+
+  row.height = Cm(cm)
+  row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+
+
+def _hucreye_foto(paragraf, foto, max_w_cm, max_h_cm):
+  from docx.enum.text import WD_ALIGN_PARAGRAPH
+  from docx.shared import Cm
+
+  buf, boyut = foto_hazirla(foto)
+  w, h = foto_sigdir(boyut, max_w_cm, max_h_cm)
+  paragraf.alignment = WD_ALIGN_PARAGRAPH.CENTER
+  paragraf.add_run().add_picture(buf, width=Cm(w), height=Cm(h))
+
+
+def build_foto_docx(zaman_noktalar, genel_gruplar):
+  """Ek-4 ölçüm fotoğrafları Word dosyasını üretir.
+
+  zaman_noktalar: {zaman: [{"no": 1, "ad": "...", "foto": dosya|None}, ...]}
+  genel_gruplar : [(sütun_sayısı, [fotoğraf dosyaları]), ...]
+  """
+  import math
+
+  from docx.enum.table import WD_ALIGN_VERTICAL
+  from docx.enum.text import WD_ALIGN_PARAGRAPH
+  from docx.shared import Pt
+
+  doc = _docx_hazirla()
+
+  # Kapak başlığı
+  for metin in ("EK – 4", "Ölçüm Fotoğrafları"):
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = p.add_run(metin)
+    r.bold = True
+    r.font.size = Pt(14)
+
+  # Zaman dilimi başına, sayfada 3 nokta
+  for zaman, noktalar in zaman_noktalar.items():
+    for i in range(0, len(noktalar), 3):
+      grup = noktalar[i : i + 3]
+      _sayfa_baslat(doc)
+      t = _tablo(doc, len(grup), 1, SAYFA_ICERIK_GENISLIGI_CM)
+      for row, n in zip(t.rows, grup):
+        _satir_yuksekligi(row, NOKTA_SATIR_YUKSEKLIGI_CM)
+        cell = row.cells[0]
+        baslik = cell.paragraphs[0]
+        baslik.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        baslik.add_run(f"{n['no']}.Nokta - {n['ad']} {zaman}:")
+        if n.get("foto") is not None:
+          _hucreye_foto(
+              cell.add_paragraph(),
+              n["foto"],
+              SAYFA_ICERIK_GENISLIGI_CM - 1.0,
+              NOKTA_FOTO_MAX_YUKSEKLIK_CM,
+          )
+
+  # Genel fotoğraflar (başlıksız, ızgara düzeni)
+  for sutun, fotolar in genel_gruplar:
+    if not fotolar:
+      continue
+    satir_sayfada = 2 if sutun <= 2 else 3
+    kapasite = sutun * satir_sayfada
+    hucre_w = SAYFA_ICERIK_GENISLIGI_CM / sutun
+    hucre_h = SAYFA_ICERIK_YUKSEKLIGI_CM / satir_sayfada
+    for i in range(0, len(fotolar), kapasite):
+      grup = fotolar[i : i + kapasite]
+      _sayfa_baslat(doc)
+      t = _tablo(
+          doc, math.ceil(len(grup) / sutun), sutun, SAYFA_ICERIK_GENISLIGI_CM
+      )
+      for row in t.rows:
+        _satir_yuksekligi(row, hucre_h)
+      for k, f in enumerate(grup):
+        cell = t.rows[k // sutun].cells[k % sutun]
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _hucreye_foto(
+            cell.paragraphs[0], f, hucre_w - 0.5, hucre_h - 0.5
+        )
+
+  _sayfa_baslat(doc, sayfa_sonu=False)  # Word, tablodan sonra paragraf ister
+  out = io.BytesIO()
+  doc.save(out)
+  out.seek(0)
+  return out
+
+
+def render_foto_sekmesi(hesap_girdileri):
+  """Ek-4 fotoğraf raporu sekmesi."""
+  st.markdown(
+      "Fotoğrafları ilgili noktalara yükleyin; nokta başlıkları ve sayıları"
+      " **Excel Hesaplama** sekmesindeki girişlerden gelir, buradan"
+      " düzenleyebilirsiniz."
+  )
+  if not hesap_girdileri:
+    st.info("Önce 'Excel Hesaplama' sekmesinde bir zaman dilimi seçin.")
+    return
+  secilen_zamanlar, tanimlar = hesap_girdileri
+  if not any(tanimlar.get(z) for z in secilen_zamanlar):
+    st.info("Önce 'Excel Hesaplama' sekmesinde ölçüm noktası sayısı girin.")
+    return
+
+  zaman_noktalar = {}
+  for z in secilen_zamanlar:
+    st.markdown(f"### 🕒 {z}")
+    liste = []
+    for i, p in enumerate(tanimlar.get(z, [])):
+      c_ad, c_foto = st.columns([3, 4])
+      with c_ad:
+        ad = st.text_input(
+            f"{i+1}. Nokta başlığı",
+            value=p["ad"],
+            # İlk sekmedeki ad değişince varsayılan metin de yenilensin
+            key=f"foto_ad_{z}_{i}_{abs(hash(p['ad']))}",
+        )
+      with c_foto:
+        foto = st.file_uploader(
+            f"{i+1}. Nokta fotoğrafı",
+            type=FOTO_GORSEL_TIPLERI,
+            key=f"foto_file_{z}_{i}",
+        )
+      liste.append({"no": i + 1, "ad": ad, "foto": foto})
+    zaman_noktalar[z] = liste
+    st.markdown("---")
+
+  st.markdown("### 🏢 Genel Fotoğraflar (başlıksız)")
+  genel_1 = st.file_uploader(
+      "İşletme genel görünüm fotoğrafları (sayfada 2 sütun)",
+      type=FOTO_GORSEL_TIPLERI,
+      accept_multiple_files=True,
+      key="foto_genel_1",
+  )
+  genel_2 = st.file_uploader(
+      "Ses sistemi / hoparlör fotoğrafları (sayfada 3 sütun)",
+      type=FOTO_GORSEL_TIPLERI,
+      accept_multiple_files=True,
+      key="foto_genel_2",
+  )
+
+  if st.button(
+      "📄 Ek-4 Fotoğraf Raporunu Üret (Word)", type="primary", key="foto_btn"
+  ):
+    try:
+      docx_cikti = build_foto_docx(
+          zaman_noktalar, [(2, list(genel_1 or [])), (3, list(genel_2 or []))]
+      )
+      eksik = sum(
+          1 for l in zaman_noktalar.values() for n in l if n["foto"] is None
+      )
+      st.success("🎉 Ek-4 ölçüm fotoğrafları raporu hazır!")
+      if eksik:
+        st.warning(
+            f"⚠️ {eksik} noktaya fotoğraf yüklenmedi; o satırlar boş"
+            " bırakıldı."
+        )
+      st.download_button(
+          label="📥 Ek-4 Ölçüm Fotoğrafları (Word) İndir",
+          data=docx_cikti,
+          file_name="EK-4_Olcum_Fotograflari.docx",
+          mime=(
+              "application/vnd.openxmlformats-officedocument."
+              "wordprocessingml.document"
+          ),
+      )
+    except ImportError:
+      st.error(
+          "Word çıktısı için 'python-docx' gerekli. requirements.txt dosyasına"
+          " 'python-docx' satırını ekleyin."
+      )
+    except Exception as e:
+      st.error(f"Fotoğraf raporu üretilirken hata oluştu: {e}")
+
+
+def render_gurultu_module():
+  st.title("🔊 Çevresel Gürültü ve Müzik Yayın Ruhsatı Modülü")
+  sekme_hesap, sekme_foto = st.tabs(
+      ["📊 Excel Hesaplama Raporu", "📸 Ek-4 Ölçüm Fotoğrafları"]
+  )
+  with sekme_hesap:
+    girdiler = render_hesaplama_sekmesi()
+  with sekme_foto:
+    render_foto_sekmesi(girdiler)

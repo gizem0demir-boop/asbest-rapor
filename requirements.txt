@@ -9,3 +9,4 @@ pdfplumber
 pypyodbc
 reportlab
 google-genai
+matplotlib

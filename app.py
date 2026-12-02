@@ -15,7 +15,8 @@ from modules.ayp import render_ayp_module
 from modules.kalite import render_kalite_yonetim_module
 from modules.toz import render_toz_module
 from modules.yikim_plani_modulu import render as render_yikim_module
-from modules.gurultu import render_gurultu_module  # Çevresel Gürültü Modülü
+from modules.gurultu import render_gurultu_module
+from modüller.gurultu_harita import render_gurultu_harita_module
 
 # Sayfa Konfigürasyonu
 st.set_page_config(
@@ -30,12 +31,14 @@ ROL_KATEGORILERI = {
         "📊 Raporlama İşlemleri",
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
         "🔊 Çevresel Gürültü Modülü",
+        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
         "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)",
     ],
     "kalite_asbest_yoneticisi": [
         "📊 Raporlama İşlemleri",
         "🔊 Çevresel Gürültü Modülü",
+        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
     ],
     "asbest_uzmani": [
@@ -46,11 +49,13 @@ ROL_KATEGORILERI = {
     ],
     "cevresel_gurultu_uzmani": [
         "🔊 Çevresel Gürültü Modülü",
+        "📐 Gürültü Haritalaması",
     ],
     "misafir": [
         "📊 Raporlama İşlemleri",
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
         "🔊 Çevresel Gürültü Modülü",
+        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
     ],
 }
@@ -87,7 +92,7 @@ Akredite Kapsam ve Metotlar:
    - Katı Malzemelerde Asbest Tür Tayini (Krizotil, Amosit, Krosidolit, Aktinolit, Antofilit, Tremolit - PLM): HSG 248 2/4+A2
 9. Çevresel Deneyler - Akustik-Gürültü:
    - Çevre Gürültüsünün Tarifi, Ölçülmesi ve Değerlendirilmesi - Bölüm 1: TS ISO 1996-1
-   - Çevresel Gürültünün Tanımı, Ölçümü ve Değerlendirilmesi - Bölüm 2: TS ISO 1996-2
+   - Çevre Gürültüsünün Tanımı, Ölçümü ve Değerlendirilmesi - Bölüm 2: TS ISO 1996-2
 """
 
 
@@ -240,6 +245,12 @@ if check_login():
     # ---------------------------------------------------------
     elif ana_kategori == "🔊 Çevresel Gürültü Modülü":
         render_gurultu_module()
+
+    # ---------------------------------------------------------
+    # 3B. KATEGORİ: GÜRÜLTÜ HARİTALAMASI
+    # ---------------------------------------------------------
+    elif ana_kategori == "📐 Gürültü Haritalaması":
+        render_gurultu_harita_module()
 
     # ---------------------------------------------------------
     # 4. KATEGORİ: ISO/IEC 17025 KALİTE YÖNETİMİ
@@ -443,3 +454,6 @@ def parse_asbest_tutanak(file):
     ).write(debug_detected_rows)
 
     return info, samples
+```[cite: 5, 6]
+
+Bunu `app.py` içine yapıştırıp kaydettiğinde sol menüde **📐 Gürültü Haritalaması** başlığı ayrı bir modül olarak açılır; `modüller/gurultu_harita.py` dosyası da hazır olduğunda doğrudan çalışır[cite: 5, 6].

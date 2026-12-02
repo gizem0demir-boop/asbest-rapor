@@ -16,7 +16,7 @@ from modules.kalite import render_kalite_yonetim_module
 from modules.toz import render_toz_module
 from modules.yikim_plani_modulu import render as render_yikim_module
 from modules.gurultu import render_gurultu_module
-from modüller.gurultu_harita import render_gurultu_harita_module
+from modules.gurultu_harita import render_gurultu_harita_module
 
 # Sayfa Konfigürasyonu
 st.set_page_config(

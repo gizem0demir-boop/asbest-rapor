@@ -10,3 +10,4 @@ pypyodbc
 reportlab
 google-genai
 matplotlib
+numpy

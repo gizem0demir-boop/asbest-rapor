@@ -29,13 +29,15 @@ st.set_page_config(
 )
 
 # Rol - Kategori Yetki Tanımları
-# Çevresel Gürültü ve Gürültü Haritalaması yalnızca 'cevre_gurultu_yoneticisi'
-# rolüne açıktır. Başka bir rolün de girmesi gerekirse o rolün listesine
+# Çevresel Gürültü ve Gürültü Haritalaması yalnızca 'yonetici' ve
+# 'cevre_gurultu_yoneticisi' rollerine açıktır. Başka bir rolün de girmesi gerekirse o rolün listesine
 # "🔊 Çevresel Gürültü Modülü" ve "📐 Gürültü Haritalaması" satırlarını ekleyin.
 ROL_KATEGORILERI = {
     "yonetici": [
         "📊 Raporlama İşlemleri",
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
+        "🔊 Çevresel Gürültü Modülü",
+        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
         "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)",
     ],

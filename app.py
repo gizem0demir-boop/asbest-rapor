@@ -16,7 +16,10 @@ from modules.kalite import render_kalite_yonetim_module
 from modules.toz import render_toz_module
 from modules.yikim_plani_modulu import render as render_yikim_module
 from modules.gurultu import render_gurultu_module
-from modules.gurultu_harita import render_gurultu_harita_module
+try:
+    from modules.gurultu_harita import render_gurultu_harita_module
+except ImportError:  # modül dosyası depoda yoksa Haritalama menüsü gizlenir
+    render_gurultu_harita_module = None
 
 # Sayfa Konfigürasyonu
 st.set_page_config(
@@ -26,19 +29,18 @@ st.set_page_config(
 )
 
 # Rol - Kategori Yetki Tanımları
+# Çevresel Gürültü ve Gürültü Haritalaması yalnızca 'cevre_gurultu_yoneticisi'
+# rolüne açıktır. Başka bir rolün de girmesi gerekirse o rolün listesine
+# "🔊 Çevresel Gürültü Modülü" ve "📐 Gürültü Haritalaması" satırlarını ekleyin.
 ROL_KATEGORILERI = {
     "yonetici": [
         "📊 Raporlama İşlemleri",
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
-        "🔊 Çevresel Gürültü Modülü",
-        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
         "⚙️ Yönetici Paneli (Kullanıcı Yönetimi)",
     ],
     "kalite_asbest_yoneticisi": [
         "📊 Raporlama İşlemleri",
-        "🔊 Çevresel Gürültü Modülü",
-        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
     ],
     "asbest_uzmani": [
@@ -47,15 +49,13 @@ ROL_KATEGORILERI = {
     "yikim_uzmani": [
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
     ],
-    "cevresel_gurultu_uzmani": [
+    "cevre_gurultu_yoneticisi": [
         "🔊 Çevresel Gürültü Modülü",
         "📐 Gürültü Haritalaması",
     ],
     "misafir": [
         "📊 Raporlama İşlemleri",
         "🏗️ Yıkım Planı ve Yasal Evrak Modülü",
-        "🔊 Çevresel Gürültü Modülü",
-        "📐 Gürültü Haritalaması",
         "🧪 ISO/IEC 17025 Kalite Yönetimi",
     ],
 }
@@ -119,8 +119,16 @@ if check_login():
     st.sidebar.markdown("---")
 
     # --- ROL BAZLI KATEGORİ FİLTRELEME ---
-    rol = st.session_state["role"]
-    kategori_secenekleri = ["-- Seçiniz --"] + ROL_KATEGORILERI.get(rol, [])
+    rol = str(st.session_state["role"]).strip().lower()
+    if rol not in ROL_KATEGORILERI:
+        st.sidebar.warning(
+            f"⚠️ '{rol}' rolü için yetki tanımlı değil. Yöneticiyle iletişime geçin."
+        )
+    kategori_secenekleri = ["-- Seçiniz --"] + [
+        k
+        for k in ROL_KATEGORILERI.get(rol, [])
+        if not (k == "📐 Gürültü Haritalaması" and render_gurultu_harita_module is None)
+    ]
 
     ana_kategori = st.sidebar.selectbox(
         "📂 İşlem Kategorisi Seçin:",
